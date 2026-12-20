@@ -6,7 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.WbTwilight
-import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.LocalLibrary
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WbTwilight
@@ -64,20 +64,23 @@ val LocalAppContainer = compositionLocalOf<AppContainer> { error("No AppContaine
 enum class AppTab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector, val route: Any) {
     TODAY("Today", Icons.Outlined.WbTwilight, Icons.Filled.WbTwilight, TodayRoute),
     LIBRARY("Library", Icons.Outlined.LocalLibrary, Icons.Filled.LocalLibrary, LibraryRoute),
-    SAVED("Saved", Icons.Outlined.Bookmark, Icons.Filled.Bookmark, SavedRoute),
+    SAVED("Saved", Icons.Outlined.BookmarkBorder, Icons.Filled.Bookmark, SavedRoute),
     SEARCH("Search", Icons.Outlined.Search, Icons.Filled.Search, SearchRoute),
 }
 
 /** Routes the tab bar hides for: the reader wants the whole screen, as a page should. */
 private val fullScreenRoutes = setOf(ReaderRoute::class.qualifiedName, SettingsRoute::class.qualifiedName)
 
+/** A request to open a screen by route, e.g. "reader/ASHKENAZ/0.0.0"; [id] tells repeated requests for the same route apart. */
+data class DeepLink(val route: String, val id: Long)
+
 @Composable
-fun SiddurApp(initialRoute: String? = null) {
+fun SiddurApp(deepLink: DeepLink? = null) {
     val container = LocalAppContainer.current
     val settings by container.settings.state.collectAsStateWithLifecycle()
     val navController = rememberNavController()
-    LaunchedEffect(initialRoute) {
-        val parts = initialRoute?.split('/') ?: return@LaunchedEffect
+    LaunchedEffect(deepLink) {
+        val parts = deepLink?.route?.split('/') ?: return@LaunchedEffect
         when (parts.getOrNull(0)) {
             "reader" -> if (parts.size >= 3) navController.navigate(ReaderRoute(parts[1], parts[2]))
             "section" -> if (parts.size >= 3) navController.navigate(SectionRoute(parts[1], parts[2]))

@@ -1,40 +1,55 @@
 package com.rowshr.siddur.ui.components
 
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import kotlinx.coroutines.delay
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.rowshr.siddur.ui.theme.Appearance
 import com.rowshr.siddur.ui.theme.LocalAppearance
+import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
 enum class BackdropStyle { HOME, READER }
 
 /**
- * Soft animated gradient the translucent surfaces float over. Calm enough to read
+ * Soft gradient the translucent surfaces float over. Calm enough to read
  * against; rich enough that the glass has something to refract.
+ *
+ * With [animated] the colours drift gently. Only Today asks for that: the drift is
+ * redrawn twelve times a second, so it runs only while the screen is resumed and
+ * not at all when the system has animations turned off.
  */
 @Composable
-fun Backdrop(style: BackdropStyle, modifier: Modifier = Modifier) {
+fun Backdrop(style: BackdropStyle, modifier: Modifier = Modifier, animated: Boolean = false) {
     val appearance = LocalAppearance.current
-    // A gentle drift, redrawn twelve times a second rather than every frame: calm, and cheap on battery.
+    val context = LocalContext.current
+    val animationsOff = remember(context) { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
     var drift by remember { mutableFloatStateOf(0f) }
-    if (style == BackdropStyle.HOME) {
-        LaunchedEffect(Unit) {
-            val start = System.nanoTime()
-            while (true) {
-                drift = ((System.nanoTime() - start) / 1e9f / 24f) % 1f
-                delay(83)
+    if (animated && style == BackdropStyle.HOME && !animationsOff) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var last = System.nanoTime()
+                while (true) {
+                    delay(83)
+                    val now = System.nanoTime()
+                    drift = (drift + (now - last) / 1e9f / 24f) % 1f
+                    last = now
+                }
             }
         }
     }
