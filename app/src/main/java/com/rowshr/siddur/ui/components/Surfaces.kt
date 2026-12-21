@@ -47,6 +47,24 @@ fun glassBorder(): BorderStroke {
     return BorderStroke(0.6.dp, Color.White.copy(alpha = if (dark) 0.14f else 0.6f))
 }
 
+/**
+ * Fill for controls that float over prayer text (the reader toolbar, the loading pill).
+ * There is no backdrop blur on Android to separate them from the text behind, so the
+ * tint has to be dense enough on its own to keep labels legible over bright glyphs.
+ */
+@Composable
+fun floatingGlassColor(): Color = when (LocalAppearance.current) {
+    Appearance.DARK -> Color(0xFF232236).copy(alpha = 0.94f)
+    Appearance.SEPIA -> Color(0xFFFDF8EE).copy(alpha = 0.94f)
+    Appearance.LIGHT -> Color.White.copy(alpha = 0.94f)
+}
+
+@Composable
+fun floatingGlassBorder(): BorderStroke {
+    val dark = LocalAppearance.current == Appearance.DARK
+    return BorderStroke(if (dark) 1.dp else 0.6.dp, Color.White.copy(alpha = if (dark) 0.22f else 0.7f))
+}
+
 /** A translucent content surface. Glass is reserved for floating controls; content sits on a quieter material so text stays legible. */
 @Composable
 fun SurfaceCard(

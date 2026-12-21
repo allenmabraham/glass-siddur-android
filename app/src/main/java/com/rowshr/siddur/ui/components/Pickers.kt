@@ -42,11 +42,11 @@ fun LanguageModePicker(mode: LanguageMode, onSelect: (LanguageMode) -> Unit, mod
     }
 }
 
-/** Glass chip row for choosing a nusach; two rows of two on a narrow page. */
+/** Glass chip row for choosing a nusach; two rows of two unless every chip is wide enough for "Edot HaMizrach" in full. */
 @Composable
 fun NusachPicker(nusach: Nusach, onSelect: (Nusach) -> Unit, modifier: Modifier = Modifier) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val perRow = if (maxWidth < 400.dp) 2 else 4
+        val perRow = if (maxWidth < 560.dp) 2 else 4
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Nusach.entries.chunked(perRow).forEach { rowItems ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

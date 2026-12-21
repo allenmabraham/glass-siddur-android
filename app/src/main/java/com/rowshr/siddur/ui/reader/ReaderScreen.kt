@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -37,7 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Bookmark
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
@@ -46,6 +45,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -95,6 +95,8 @@ import com.rowshr.siddur.ui.components.LanguageModePicker
 import com.rowshr.siddur.ui.components.SectionHeading
 import com.rowshr.siddur.ui.components.SurfaceCard
 import com.rowshr.siddur.ui.components.glassBorder
+import com.rowshr.siddur.ui.components.floatingGlassBorder
+import com.rowshr.siddur.ui.components.floatingGlassColor
 import com.rowshr.siddur.ui.components.glassColor
 import com.rowshr.siddur.ui.components.pinchToZoom
 import com.rowshr.siddur.ui.theme.Brand
@@ -132,7 +134,10 @@ fun ReaderScreen(nav: NavHostController, nusach: Nusach, id: String) {
     var selection by remember { mutableStateOf<String?>(null) }
     var showTypography by remember { mutableStateOf(false) }
     val pageInset = 20.dp
-    val mode = if (nusach.hasEnglish) settings.languageMode(fold.isOpen) else LanguageMode.HEBREW
+    val requestedMode = settings.languageMode(fold.isOpen)
+    val mode = if (nusach.hasEnglish) requestedMode else LanguageMode.HEBREW
+    val showNoEnglishNotice = !nusach.hasEnglish && requestedMode != LanguageMode.HEBREW
+    val leadingItems = if (showNoEnglishNotice) 1 else 0
     val isBookmarked = library.bookmarks.any { it.nusach == nusach && it.nodeId == node.id }
 
     suspend fun load(index: Int, leaf: SiddurNode) {
@@ -160,19 +165,21 @@ fun ReaderScreen(nav: NavHostController, nusach: Nusach, id: String) {
         Backdrop(BackdropStyle.READER)
         FoldAwareBox(pageInset) { arrangement ->
             val windowWidth = maxWidth
+            val singlePageWidth = minOf(windowWidth - pageInset * 2, READABLE_MEASURE)
+            val spread = (arrangement as? ReadingArrangement.Spread)?.pages
             val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
             Column(Modifier.fillMaxSize()) {
                 Box(Modifier.padding(top = top)) {
                     InlineTopBar(node.title, node.heTitle, onBack = { nav.popBackStack() })
                 }
                 val page: @Composable (Modifier, Dp, SpreadPages?, Dp?) -> Unit = { modifier, width, spread, cap ->
-                    PrayerList(modifier.then(pinch), blocks, nusach, settings, mode, width, spread, cap, listState, pageInset, selection, onSelect = { selection = if (selection == it) null else it }, onRetry = { i, leaf -> scope.launch { load(i, leaf) } })
+                    PrayerList(modifier.then(pinch), blocks, nusach, settings, mode, showNoEnglishNotice, width, spread, cap, listState, pageInset, selection, onSelect = { selection = if (selection == it) null else it }, onRetry = { i, leaf -> scope.launch { load(i, leaf) } })
                 }
                 val facing: @Composable (Modifier) -> Unit = { modifier ->
-                    FacingPage(modifier, node, nusach, blocks, settings, mode, pageInset, onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId)) } })
+                    FacingPage(modifier, node, nusach, blocks, settings, mode, pageInset, onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId, leadingItems)) } })
                 }
                 when (arrangement) {
-                    is ReadingArrangement.Page -> page(Modifier.weight(1f).fillMaxWidth(), minOf(windowWidth, 800.dp) - pageInset * 2, null, 760.dp)
+                    is ReadingArrangement.Page -> page(Modifier.weight(1f).fillMaxWidth(), singlePageWidth, null, READABLE_MEASURE)
                     is ReadingArrangement.Spread -> {
                         val pages = arrangement.pages
                         if (mode == LanguageMode.BILINGUAL) {
@@ -191,35 +198,55 @@ fun ReaderScreen(nav: NavHostController, nusach: Nusach, id: String) {
                         }
                     }
                     is ReadingArrangement.Tabletop -> {
-                        page(Modifier.fillMaxWidth().height(arrangement.top - top - 64.dp), minOf(windowWidth, 800.dp) - pageInset * 2, null, 760.dp)
+                        page(Modifier.fillMaxWidth().height(arrangement.top - top - 64.dp), singlePageWidth, null, READABLE_MEASURE)
                         Spacer(Modifier.height(arrangement.gap))
                         facing(Modifier.weight(1f).fillMaxWidth())
                     }
                 }
             }
-            ReaderToolbar(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                nusach = nusach, settings = settings, mode = mode, blocks = blocks, isBookmarked = isBookmarked,
-                onLanguage = { container.settings.setLanguageMode(it, fold.isOpen) },
-                onLayout = { l -> container.settings.update { it.copy(bilingualLayout = l) } },
-                onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId)) } },
-                onBookmark = { container.library.toggleBookmark(node, nusach) },
-                onTypography = { showTypography = true },
-            )
+            // On an open book the toolbar sits centred on the right-hand page, clear of the crease.
+            Box(
+                Modifier.align(Alignment.BottomEnd).then(if (spread != null) Modifier.width(spread.right + pageInset * 2) else Modifier.fillMaxWidth()),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                ReaderToolbar(
+                    modifier = Modifier,
+                    nusach = nusach, settings = settings, mode = mode, isSpread = spread != null, blocks = blocks, isBookmarked = isBookmarked,
+                    onLanguage = { container.settings.setLanguageMode(it, fold.isOpen) },
+                    onLayout = { l -> container.settings.update { it.copy(bilingualLayout = l) } },
+                    onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId, leadingItems)) } },
+                    onBookmark = { container.library.toggleBookmark(node, nusach) },
+                    onTypography = { showTypography = true },
+                )
+            }
             LoadingPill(blocks, Modifier.align(Alignment.TopCenter).padding(top = top + 64.dp))
+            if (showTypography) {
+                TypographySheet(onDismiss = { showTypography = false }, pageWidth = if (spread != null) windowWidth - pageInset * 2 else singlePageWidth, isSpread = spread != null)
+            }
         }
     }
-    if (showTypography) TypographySheet(onDismiss = { showTypography = false })
 }
 
-/** Index in the flattened list of a block's heading, for "jump to". */
-private fun headingIndex(blocks: List<PrayerBlock>, blockId: String): Int {
-    var index = 0
+/** The widest a single column of prayer text runs, however wide the window. */
+private val READABLE_MEASURE = 760.dp
+
+/**
+ * Index in [PrayerList]'s flattened items of a block's heading, for "jump to".
+ * [leadingItems] counts rows shown above the first heading, such as the no-English notice.
+ */
+internal fun headingIndex(blocks: List<PrayerBlock>, blockId: String, leadingItems: Int = 0): Int {
+    var index = leadingItems
     for (block in blocks) {
         if (block.id == blockId) return index
-        index += 1 + ((block.state as? PrayerBlock.State.Loaded)?.text?.paragraphs?.size ?: 1)
+        index += 1 + block.bodyItemCount()
     }
     return 0
+}
+
+/** Rows [PrayerList] emits under a block's heading; keep in step with it. */
+private fun PrayerBlock.bodyItemCount(): Int = when (val s = state) {
+    PrayerBlock.State.Loading, is PrayerBlock.State.Failed -> 1
+    is PrayerBlock.State.Loaded -> maxOf(1, s.text.paragraphs.size)
 }
 
 @Composable
@@ -229,9 +256,10 @@ private fun PrayerList(
     nusach: Nusach,
     settings: ReadingSettings,
     mode: LanguageMode,
+    showNoEnglishNotice: Boolean,
     width: Dp,
     spread: SpreadPages?,
-    maxWidth: Dp?,
+    measure: Dp?,
     listState: LazyListState,
     inset: Dp,
     selection: String?,
@@ -239,14 +267,16 @@ private fun PrayerList(
     onRetry: (Int, SiddurNode) -> Unit,
 ) {
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(modifier, contentAlignment = Alignment.TopCenter) {
+    BoxWithConstraints(modifier) {
+        // The list spans the whole page so it scrolls from anywhere; the side padding centres the text at its measure.
+        val side = if (measure != null) maxOf(inset, (maxWidth - measure) / 2) else inset
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxHeight().fillMaxWidth().then(if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier),
-            contentPadding = PaddingValues(start = inset, end = inset, top = 8.dp, bottom = bottom + 110.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = bottom + 110.dp),
         ) {
-            if (!nusach.hasEnglish && settings.languageMode != LanguageMode.HEBREW) {
-                item { NoEnglishNotice() }
+            if (showNoEnglishNotice) {
+                item(key = "notice") { NoEnglishNotice() }
             }
             blocks.forEachIndexed { blockIndex, block ->
                 item(key = "h:${block.id}") {
@@ -360,7 +390,7 @@ private fun LoadingPill(blocks: List<PrayerBlock>, modifier: Modifier) {
     val loaded = blocks.count { it.state is PrayerBlock.State.Loaded }
     val loading = blocks.any { it.state is PrayerBlock.State.Loading }
     if (blocks.isNotEmpty() && loaded < blocks.size && loading) {
-        Row(modifier.shadow(6.dp, CircleShape).clip(CircleShape).background(glassColor(1.6f)).border(glassBorder(), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier.shadow(6.dp, CircleShape).clip(CircleShape).background(floatingGlassColor()).border(floatingGlassBorder(), CircleShape).padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Brand)
             Text("Loading ${loaded + 1} of ${blocks.size}", style = MaterialTheme.typography.labelMedium)
         }
@@ -405,14 +435,14 @@ private fun FacingPage(modifier: Modifier, node: SiddurNode, nusach: Nusach, blo
 /** Floating glass bar: language, jump to, bookmark, text size. */
 @Composable
 private fun ReaderToolbar(
-    modifier: Modifier, nusach: Nusach, settings: ReadingSettings, mode: LanguageMode, blocks: List<PrayerBlock>, isBookmarked: Boolean,
+    modifier: Modifier, nusach: Nusach, settings: ReadingSettings, mode: LanguageMode, isSpread: Boolean, blocks: List<PrayerBlock>, isBookmarked: Boolean,
     onLanguage: (LanguageMode) -> Unit, onLayout: (BilingualLayout) -> Unit, onJump: (String) -> Unit, onBookmark: () -> Unit, onTypography: () -> Unit,
 ) {
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var languageMenu by remember { mutableStateOf(false) }
     var jumpMenu by remember { mutableStateOf(false) }
     Row(
-        modifier.padding(bottom = bottom + 16.dp).padding(horizontal = 16.dp).shadow(14.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.18f)).clip(CircleShape).background(glassColor(1.7f)).border(glassBorder(), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
+        modifier.padding(bottom = bottom + 16.dp).padding(horizontal = 16.dp).shadow(14.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.18f)).clip(CircleShape).background(floatingGlassColor()).border(floatingGlassBorder(), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
@@ -424,7 +454,8 @@ private fun ReaderToolbar(
                 LanguageMode.entries.forEach { m ->
                     DropdownMenuItem(text = { Text(m.accessibilityLabel) }, onClick = { onLanguage(m); languageMenu = false }, trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, contentDescription = null) })
                 }
-                if (mode == LanguageMode.BILINGUAL) {
+                // An open book always sets English and Hebrew on facing pages, so the column layout has nothing to change there.
+                if (mode == LanguageMode.BILINGUAL && !isSpread) {
                     HorizontalDivider()
                     BilingualLayout.entries.forEach { l ->
                         DropdownMenuItem(text = { Text(l.label) }, onClick = { onLayout(l); languageMenu = false }, trailingIcon = { if (settings.bilingualLayout == l) Icon(Icons.Filled.Check, contentDescription = null) })
@@ -441,7 +472,9 @@ private fun ReaderToolbar(
                 }
             }
         }
-        ToolbarIcon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.Bookmark, "Bookmark", onBookmark)
+        IconToggleButton(checked = isBookmarked, onCheckedChange = { onBookmark() }) {
+            Icon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder, contentDescription = "Bookmark", tint = Brand)
+        }
         ToolbarIcon(Icons.Filled.FormatSize, "Text size and fonts", onTypography)
     }
 }

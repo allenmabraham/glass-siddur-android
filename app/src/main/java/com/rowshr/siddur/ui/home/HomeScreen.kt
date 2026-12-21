@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -118,57 +121,61 @@ fun HomeScreen(nav: NavHostController) {
 
     val inset = 18.dp
     Box(Modifier.fillMaxSize()) {
-        Backdrop(BackdropStyle.HOME)
+        Backdrop(BackdropStyle.HOME, animated = true)
         FoldAwareBox(inset) { arrangement ->
             val safe = WindowInsets.safeDrawing.asPaddingValues()
             Column(
                 Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                     .padding(top = safe.calculateTopPadding(), bottom = safe.calculateBottomPadding() + 32.dp)
                     .padding(horizontal = inset),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                TitleBar(subtitle = "${moment.weekdayName} · ${moment.hebrewDateEnglish}", onSettings = { nav.navigate(SettingsRoute) })
-                val today: @Composable () -> Unit = {
-                    NowCard(moment, settings, onBegin = { node -> nav.openReader(settings.nusach, node.id) })
-                }
-                val pickers: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LanguageModePicker(
-                            mode = settings.languageMode(fold.isOpen),
-                            onSelect = { container.settings.setLanguageMode(it, fold.isOpen) },
-                            enabled = settings.nusach.hasEnglish,
-                            modifier = Modifier.then(if (settings.nusach.hasEnglish) Modifier else Modifier.alpha55()),
-                        )
-                        NusachPicker(settings.nusach, onSelect = { n -> container.settings.update { it.copy(nusach = n) } })
+                // The spread's pages are measured against the hinge, so only a single page is held to a centred measure.
+                Column(if (arrangement is ReadingArrangement.Spread) Modifier.fillMaxWidth() else Modifier.widthIn(max = HOME_MEASURE).fillMaxWidth()) {
+                    TitleBar(subtitle = "${moment.weekdayName} · ${moment.hebrewDateEnglish}", onSettings = { nav.navigate(SettingsRoute) })
+                    val today: @Composable () -> Unit = {
+                        NowCard(moment, settings, onBegin = { node -> nav.openReader(settings.nusach, node.id) })
                     }
-                }
-                val continueCard: @Composable () -> Unit = {
-                    val last = library.lastRead
-                    if (last != null && last.nusach == settings.nusach) {
-                        container.siddur.root(last.nusach).node(last.nodeId)?.let { node ->
-                            ContinueCard(node) { nav.openReader(last.nusach, node.id) }
+                    val pickers: @Composable () -> Unit = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            LanguageModePicker(
+                                mode = settings.languageMode(fold.isOpen),
+                                onSelect = { container.settings.setLanguageMode(it, fold.isOpen) },
+                                enabled = settings.nusach.hasEnglish,
+                                modifier = Modifier.then(if (settings.nusach.hasEnglish) Modifier else Modifier.alpha55()),
+                            )
+                            NusachPicker(settings.nusach, onSelect = { n -> container.settings.update { it.copy(nusach = n) } })
                         }
                     }
-                }
-                val services: @Composable () -> Unit = {
-                    ServicesGrid(settings.nusach, moment.slot, onOpen = { node -> nav.openReader(settings.nusach, node.id) })
-                }
-                val browse: @Composable () -> Unit = {
-                    BrowseAllCard(settings.nusach) { nav.openSection(settings.nusach, "root") }
-                }
-                when (arrangement) {
-                    is ReadingArrangement.Spread -> {
-                        // Open like a book: today on the left page, the siddur on the right.
-                        Row(horizontalArrangement = Arrangement.spacedBy(arrangement.pages.gutter), verticalAlignment = Alignment.Top) {
-                            Column(Modifier.width(arrangement.pages.left), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                                today(); continueCard(); browse(); Footer()
-                            }
-                            Column(Modifier.width(arrangement.pages.right), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                                pickers(); services()
+                    val continueCard: @Composable () -> Unit = {
+                        val last = library.lastRead
+                        if (last != null && last.nusach == settings.nusach) {
+                            container.siddur.root(last.nusach).node(last.nodeId)?.let { node ->
+                                ContinueCard(node) { nav.openReader(last.nusach, node.id) }
                             }
                         }
                     }
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                        today(); pickers(); continueCard(); services(); browse(); Footer()
+                    val services: @Composable () -> Unit = {
+                        ServicesGrid(settings.nusach, moment.slot, onOpen = { node -> nav.openReader(settings.nusach, node.id) })
+                    }
+                    val browse: @Composable () -> Unit = {
+                        BrowseAllCard(settings.nusach) { nav.openSection(settings.nusach, "root") }
+                    }
+                    when (arrangement) {
+                        is ReadingArrangement.Spread -> {
+                            // Open like a book: today on the left page, the siddur on the right.
+                            Row(horizontalArrangement = Arrangement.spacedBy(arrangement.pages.gutter), verticalAlignment = Alignment.Top) {
+                                Column(Modifier.width(arrangement.pages.left), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                                    today(); continueCard(); browse(); Footer()
+                                }
+                                Column(Modifier.width(arrangement.pages.right), verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                                    pickers(); services()
+                                }
+                            }
+                        }
+                        else -> Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+                            today(); pickers(); continueCard(); services(); browse(); Footer()
+                        }
                     }
                 }
             }
@@ -177,6 +184,9 @@ fun HomeScreen(nav: NavHostController) {
 }
 
 private fun Modifier.alpha55(): Modifier = this.alpha(0.55f)
+
+/** How wide Today runs on a large tablet before it centres rather than stretching edge to edge. */
+private val HOME_MEASURE = 960.dp
 
 @Composable
 private fun TitleBar(subtitle: String, onSettings: () -> Unit) {
@@ -194,6 +204,7 @@ private fun TitleBar(subtitle: String, onSettings: () -> Unit) {
 }
 
 /** The hero: the service for this moment, with the Hebrew date. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NowCard(moment: JewishClock.Moment, settings: ReadingSettings, onBegin: (SiddurNode) -> Unit) {
     val container = LocalAppContainer.current
@@ -212,13 +223,20 @@ fun NowCard(moment: JewishClock.Moment, settings: ReadingSettings, onBegin: (Sid
             }
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        moment.slot.title, style = MaterialTheme.typography.displaySmall, modifier = Modifier.weight(1f, fill = false),
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, softWrap = false,
-                    )
-                    Spacer(Modifier.width(12.dp))
-                    Text(moment.slot.hebrewTitle, fontFamily = settings.hebrewFont.family, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 34.sp, maxLines = 1)
+                // English and Hebrew share a line when they fit; otherwise the Hebrew drops beneath and long English titles wrap at a word.
+                BoxWithConstraints {
+                    val compact = maxWidth < 320.dp
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            moment.slot.title, modifier = Modifier.align(Alignment.Bottom),
+                            style = if (compact) MaterialTheme.typography.displaySmall.copy(fontSize = 28.sp, lineHeight = 34.sp) else MaterialTheme.typography.displaySmall,
+                        )
+                        Text(
+                            moment.slot.hebrewTitle, modifier = Modifier.align(Alignment.Bottom),
+                            fontFamily = settings.hebrewFont.family, fontWeight = FontWeight.Bold,
+                            fontSize = if (compact) 24.sp else 28.sp, lineHeight = if (compact) 30.sp else 34.sp,
+                        )
+                    }
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {

@@ -1,6 +1,7 @@
 package com.rowshr.siddur.data
 
 import android.content.Context
+import java.io.InputStream
 import com.rowshr.siddur.model.Nusach
 import com.rowshr.siddur.model.PrayerLeafText
 import kotlinx.coroutines.Dispatchers
@@ -17,7 +18,9 @@ import kotlinx.serialization.json.decodeFromStream
  * the same files the iOS app bundles), so the siddur is fully usable with no connection
  * from the moment it is installed. Sefaria is only consulted for a ref missing from the bundle.
  */
-class BundledTexts(private val context: Context) {
+class BundledTexts(private val openAsset: (String) -> InputStream) {
+    constructor(context: Context) : this({ path -> context.assets.open(path) })
+
     private val json = Json { ignoreUnknownKeys = true }
     /** At most two decoded bundles stay in memory (a few MB each); the rest are re-read on demand. */
     private val cache = object : LinkedHashMap<Nusach, Map<String, PrayerLeafText>>(4, 0.75f, true) {
@@ -26,7 +29,7 @@ class BundledTexts(private val context: Context) {
     private val mutex = Mutex()
     private val counts: Map<Nusach, Int> by lazy {
         runCatching {
-            val raw = context.assets.open("texts/counts.json").bufferedReader().use { it.readText() }
+            val raw = openAsset("texts/counts.json").bufferedReader().use { it.readText() }
             val decoded = json.decodeFromString(MapSerializer(String.serializer(), Int.serializer()), raw)
             Nusach.entries.associateWith { decoded[it.resourceName] ?: 0 }
         }.getOrDefault(emptyMap())
@@ -55,7 +58,7 @@ class BundledTexts(private val context: Context) {
         cache[nusach]?.let { return it }
         val decoded = withContext(Dispatchers.IO) {
             runCatching {
-                context.assets.open("texts/${nusach.resourceName}-texts.json").use { stream ->
+                openAsset("texts/${nusach.resourceName}-texts.json").use { stream ->
                     json.decodeFromStream(MapSerializer(String.serializer(), PrayerLeafText.serializer()), stream)
                 }
             }.getOrDefault(emptyMap())

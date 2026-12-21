@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalBottomSheetProperties
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -31,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -48,38 +52,51 @@ import com.rowshr.siddur.ui.components.GlassChip
 import com.rowshr.siddur.ui.components.LanguageModePicker
 import com.rowshr.siddur.ui.components.SurfaceCard
 import com.rowshr.siddur.ui.home.BrandButton
+import com.rowshr.siddur.ui.theme.Appearance
 import com.rowshr.siddur.ui.theme.Brand
+import com.rowshr.siddur.ui.theme.LocalAppearance
 
 private const val PREVIEW_HEBREW = "<b>מוֹדֶה אֲנִי</b> לְפָנֶֽיךָ מֶֽלֶךְ חַי וְקַיָּם, שֶׁהֶחֱזַֽרְתָּ בִּי נִשְׁמָתִי בְּחֶמְלָה, רַבָּה אֱמוּנָתֶֽךָ."
 private const val PREVIEW_ENGLISH = "<b>I give thanks</b> before You, living and eternal King, for You have returned my soul within me with compassion; abundant is Your faithfulness."
 
-/** Text size, fonts, spacing, layout and nikud controls with a live preview. */
+/**
+ * Text size, fonts, spacing, layout and nikud controls with a live preview.
+ *
+ * @param pageWidth width of the reader's text column, so the preview resolves the bilingual layout as the page does.
+ * @param isSpread the reader is open like a book, English and Hebrew on facing pages.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun TypographySheet(onDismiss: () -> Unit) {
+fun TypographySheet(onDismiss: () -> Unit, pageWidth: Dp, isSpread: Boolean) {
     val container = LocalAppContainer.current
     val settings by container.settings.state.collectAsStateWithLifecycle()
     val fold = LocalFoldInfo.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { container.settings.resetTypography() }) { Text("Reset") }
-                Spacer(Modifier.weight(1f))
-                Text("Text", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.weight(1f))
-                BrandButton("Done") { onDismiss() }
-            }
+    // The sheet is its own window; without this it styles the system bars for the system theme, not the app's.
+    val lightBars = LocalAppearance.current != Appearance.DARK
+    ModalBottomSheet(
+        onDismissRequest = onDismiss, sheetState = sheetState, containerColor = MaterialTheme.colorScheme.surface,
+        properties = ModalBottomSheetProperties(isAppearanceLightStatusBars = lightBars, isAppearanceLightNavigationBars = lightBars),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { container.settings.resetTypography() }) { Text("Reset") }
+            Spacer(Modifier.weight(1f))
+            Text("Text", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.weight(1f))
+            BrandButton("Done") { onDismiss() }
+        }
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 10.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
             SurfaceCard(Modifier.fillMaxWidth(), padding = 18.dp) {
                 ParagraphRow(
-                    paragraph = PrayerParagraph(0, PREVIEW_HEBREW, PREVIEW_ENGLISH), nusach = Nusach.ASHKENAZ, settings = settings,
-                    mode = settings.languageMode(fold.isOpen), availableWidth = 340.dp, spread = null, selected = false, onTap = {},
+                    paragraph = PrayerParagraph(0, PREVIEW_HEBREW, PREVIEW_ENGLISH), nusach = Nusach.ASHKENAZ,
+                    settings = if (isSpread) settings.copy(bilingualLayout = BilingualLayout.SIDE_BY_SIDE) else settings,
+                    mode = settings.languageMode(fold.isOpen), availableWidth = pageWidth, spread = null, selected = false, onTap = {},
                 )
             }
             SizeControls(settings)
             FontPicker("Hebrew typeface", "אבג", FontCatalog.hebrew, settings.hebrewFontId) { id -> container.settings.update { it.copy(hebrewFontId = id) } }
             FontPicker("English typeface", "Aa", FontCatalog.english, settings.englishFontId) { id -> container.settings.update { it.copy(englishFontId = id) } }
-            LayoutControls(settings)
+            LayoutControls(settings, isSpread)
             HebrewControls(settings)
         }
     }
@@ -122,8 +139,13 @@ private fun FontPicker(title: String, sample: String, choices: List<FontChoice>,
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         val color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                         Text(sample, fontFamily = choice.family, fontSize = 26.sp, color = color, modifier = Modifier.height(34.dp))
-                        Text(choice.displayName, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1)
-                        choice.note?.let { Text(it, fontSize = 9.sp, color = color.copy(alpha = 0.7f), maxLines = 1) }
+                        Text(choice.displayName, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        choice.note?.let {
+                            Text(
+                                it, fontSize = 10.sp, lineHeight = 12.sp, color = color.copy(alpha = 0.75f), textAlign = TextAlign.Center,
+                                minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
@@ -133,13 +155,13 @@ private fun FontPicker(title: String, sample: String, choices: List<FontChoice>,
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LayoutControls(settings: ReadingSettings) {
+private fun LayoutControls(settings: ReadingSettings, isSpread: Boolean) {
     val container = LocalAppContainer.current
     val fold = LocalFoldInfo.current
     SurfaceCard(Modifier.fillMaxWidth(), padding = 16.dp) {
         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             LanguageModePicker(mode = settings.languageMode(fold.isOpen), onSelect = { container.settings.setLanguageMode(it, fold.isOpen) })
-            if (settings.languageMode(fold.isOpen) == LanguageMode.BILINGUAL) {
+            if (settings.languageMode(fold.isOpen) == LanguageMode.BILINGUAL && !isSpread) {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     BilingualLayout.entries.forEachIndexed { i, layout ->
                         SegmentedButton(selected = settings.bilingualLayout == layout, onClick = { container.settings.update { it.copy(bilingualLayout = layout) } }, shape = SegmentedButtonDefaults.itemShape(i, BilingualLayout.entries.size)) { Text(layout.label) }
