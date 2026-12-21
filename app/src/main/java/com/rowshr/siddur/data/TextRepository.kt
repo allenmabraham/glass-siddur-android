@@ -18,9 +18,16 @@ import java.security.MessageDigest
  * Serves prayer text: bundled first (see [BundledTexts]), then the on-device
  * cache, then Sefaria. Liturgical text never changes, so nothing expires.
  */
-class TextRepository(context: Context, private val bundled: BundledTexts, private val client: SefariaClient = SefariaClient()) {
+class TextRepository(
+    private val directory: File,
+    private val bundled: BundledTexts,
+    private val fetch: suspend (String) -> PrayerLeafText = SefariaClient()::fetch,
+) {
+    constructor(context: Context, bundled: BundledTexts) : this(File(context.cacheDir, "SefariaTexts"), bundled)
+
+    init { directory.mkdirs() }
+
     private val json = Json { ignoreUnknownKeys = true }
-    private val directory = File(context.cacheDir, "SefariaTexts").apply { mkdirs() }
     private val memory = HashMap<String, PrayerLeafText>()
     private val inFlight = HashMap<String, Deferred<PrayerLeafText>>()
     private val mutex = Mutex()
@@ -34,7 +41,7 @@ class TextRepository(context: Context, private val bundled: BundledTexts, privat
             inFlight.getOrPut(ref) {
                 scope.async {
                     try {
-                        val result = client.fetch(ref)
+                        val result = fetch(ref)
                         writeToDisk(result, ref)
                         mutex.withLock { memory[ref] = result }
                         result

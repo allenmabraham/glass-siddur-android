@@ -2,12 +2,12 @@ package com.rowshr.siddur.model
 
 import kotlinx.serialization.Serializable
 
-/** The four complete siddurim available on Sefaria. */
+/** The four complete siddurim available on Sefaria. [sefariaTitle] is the index title every ref in that siddur starts with. */
 @Serializable
 enum class Nusach(val resourceName: String, val sefariaTitle: String) {
     ASHKENAZ("ashkenaz", "Siddur Ashkenaz"),
     SEFARD("sefard", "Siddur Sefard"),
-    ARI("ari", "Siddur Tehillat Hashem"),
+    ARI("ari", "Weekday Siddur Chabad"),
     EDOT_HAMIZRACH("edotHaMizrach", "Siddur Edot HaMizrach");
 
     val displayName: String
