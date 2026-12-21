@@ -229,7 +229,7 @@ fun NowCard(moment: JewishClock.Moment, settings: ReadingSettings, onBegin: (Sid
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             moment.slot.title, modifier = Modifier.align(Alignment.Bottom),
-                            style = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displaySmall,
+                            style = if (compact) MaterialTheme.typography.displaySmall.copy(fontSize = 28.sp, lineHeight = 34.sp) else MaterialTheme.typography.displaySmall,
                         )
                         Text(
                             moment.slot.hebrewTitle, modifier = Modifier.align(Alignment.Bottom),
