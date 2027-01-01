@@ -62,12 +62,15 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.rowshr.siddur.clock.JewishClock
 import com.rowshr.siddur.fold.FoldAwareBox
 import com.rowshr.siddur.fold.LocalFoldInfo
+import com.rowshr.siddur.fold.Pane
+import com.rowshr.siddur.fold.PaneViewport
 import com.rowshr.siddur.fold.ReadingArrangement
 import com.rowshr.siddur.model.Nusach
 import com.rowshr.siddur.model.ServiceSlot
@@ -117,63 +120,82 @@ fun HomeScreen(nav: NavHostController) {
     }
 
     val inset = 18.dp
+    val title: @Composable () -> Unit = {
+        TitleBar(subtitle = "${moment.weekdayName} · ${moment.hebrewDateEnglish}", onSettings = { nav.navigate(SettingsRoute) })
+    }
+    val today: @Composable () -> Unit = {
+        NowCard(moment, settings, onBegin = { node -> nav.openReader(settings.nusach, node.id) })
+    }
+    val pickers: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LanguageModePicker(
+                mode = settings.languageMode(fold.isOpen),
+                onSelect = { container.settings.setLanguageMode(it, fold.isOpen) },
+                enabled = settings.nusach.hasEnglish,
+                modifier = Modifier.then(if (settings.nusach.hasEnglish) Modifier else Modifier.alpha55()),
+            )
+            NusachPicker(settings.nusach, onSelect = { n -> container.settings.update { it.copy(nusach = n) } })
+        }
+    }
+    val continueCard: @Composable () -> Unit = {
+        val last = library.lastRead
+        if (last != null && last.nusach == settings.nusach) {
+            container.siddur.root(last.nusach).node(last.nodeId)?.let { node ->
+                ContinueCard(node) { nav.openReader(last.nusach, node.id) }
+            }
+        }
+    }
+    val services: @Composable () -> Unit = {
+        ServicesGrid(settings.nusach, moment.slot, onOpen = { node -> nav.openReader(settings.nusach, node.id) })
+    }
+    val browse: @Composable () -> Unit = {
+        BrowseAllCard(settings.nusach) { nav.openSection(settings.nusach, "root") }
+    }
     Box(Modifier.fillMaxSize()) {
         Backdrop(BackdropStyle.HOME)
         FoldAwareBox(inset) { arrangement ->
             val safe = WindowInsets.safeDrawing.asPaddingValues()
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(top = safe.calculateTopPadding(), bottom = safe.calculateBottomPadding() + 32.dp)
-                    .padding(horizontal = inset),
-            ) {
-                TitleBar(subtitle = "${moment.weekdayName} · ${moment.hebrewDateEnglish}", onSettings = { nav.navigate(SettingsRoute) })
-                val today: @Composable () -> Unit = {
-                    NowCard(moment, settings, onBegin = { node -> nav.openReader(settings.nusach, node.id) })
-                }
-                val pickers: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        LanguageModePicker(
-                            mode = settings.languageMode(fold.isOpen),
-                            onSelect = { container.settings.setLanguageMode(it, fold.isOpen) },
-                            enabled = settings.nusach.hasEnglish,
-                            modifier = Modifier.then(if (settings.nusach.hasEnglish) Modifier else Modifier.alpha55()),
-                        )
-                        NusachPicker(settings.nusach, onSelect = { n -> container.settings.update { it.copy(nusach = n) } })
+            val top = safe.calculateTopPadding()
+            val bottom = safe.calculateBottomPadding()
+            val width = maxWidth.value
+            val height = maxHeight.value
+            when (arrangement) {
+                is ReadingArrangement.Spread -> {
+                    val left = (arrangement.pages.left + inset * 2).value
+                    val right = (arrangement.pages.right + inset * 2).value
+                    PaneViewport(Pane(0f, 0f, left, height)) {
+                        TodayPane(top, bottom) { title(); today(); continueCard(); browse(); Footer() }
+                    }
+                    PaneViewport(Pane(width - right, 0f, right, height)) {
+                        TodayPane(top, bottom) { pickers(); services() }
                     }
                 }
-                val continueCard: @Composable () -> Unit = {
-                    val last = library.lastRead
-                    if (last != null && last.nusach == settings.nusach) {
-                        container.siddur.root(last.nusach).node(last.nodeId)?.let { node ->
-                            ContinueCard(node) { nav.openReader(last.nusach, node.id) }
-                        }
+                is ReadingArrangement.Tabletop -> {
+                    val lower = (arrangement.top + arrangement.gap).value
+                    PaneViewport(Pane(0f, 0f, width, arrangement.top.value)) {
+                        TodayPane(top, 0.dp) { title(); today(); continueCard() }
+                    }
+                    PaneViewport(Pane(0f, lower, width, height - lower)) {
+                        TodayPane(0.dp, bottom) { pickers(); services(); browse(); Footer() }
                     }
                 }
-                val services: @Composable () -> Unit = {
-                    ServicesGrid(settings.nusach, moment.slot, onOpen = { node -> nav.openReader(settings.nusach, node.id) })
-                }
-                val browse: @Composable () -> Unit = {
-                    BrowseAllCard(settings.nusach) { nav.openSection(settings.nusach, "root") }
-                }
-                when (arrangement) {
-                    is ReadingArrangement.Spread -> {
-                        // Open like a book: today on the left page, the siddur on the right.
-                        Row(horizontalArrangement = Arrangement.spacedBy(arrangement.pages.gutter), verticalAlignment = Alignment.Top) {
-                            Column(Modifier.width(arrangement.pages.left), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                                today(); continueCard(); browse(); Footer()
-                            }
-                            Column(Modifier.width(arrangement.pages.right), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                                pickers(); services()
-                            }
-                        }
-                    }
-                    else -> Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
-                        today(); pickers(); continueCard(); services(); browse(); Footer()
+                ReadingArrangement.Page, is ReadingArrangement.Single -> {
+                    PaneViewport((arrangement as? ReadingArrangement.Single)?.pane) {
+                        TodayPane(top, bottom) { title(); today(); pickers(); continueCard(); services(); browse(); Footer() }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun TodayPane(top: Dp, bottom: Dp, content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .padding(top = top, bottom = bottom + 32.dp).padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+    ) { content() }
 }
 
 private fun Modifier.alpha55(): Modifier = this.alpha(0.55f)

@@ -167,15 +167,21 @@ private fun LabeledRow(label: String, value: String, onClick: (() -> Unit)? = nu
 @Composable
 private fun <T> ChoiceRow(label: String, options: List<T>, selected: T, text: (T) -> String, enabled: Boolean = true, onSelect: (T) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { open = true }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val inline = LocalFoldInfo.current.feature != null
+    Column {
+        Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { open = !open }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f), color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             Text(text(selected) + "  ⌄", style = MaterialTheme.typography.bodyLarge, color = if (enabled) Brand else MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        val choices: @Composable () -> Unit = {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(text(option)) }, onClick = { onSelect(option); open = false }, trailingIcon = { if (option == selected) Icon(Icons.Filled.Check, contentDescription = null) })
             }
+        }
+        if (inline) {
+            if (open) choices()
+        } else {
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) { choices() }
         }
     }
 }

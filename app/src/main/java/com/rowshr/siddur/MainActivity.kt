@@ -5,7 +5,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.rowshr.siddur.fold.LocalFoldInfo
 import com.rowshr.siddur.fold.rememberFoldInfo
@@ -18,11 +17,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = (application as SiddurApplication).container
+        val launchRoute = if (savedInstanceState == null) intent?.getStringExtra("route") else null
         setContent {
-            val fold by rememberFoldInfo(this)
+            val fold = rememberFoldInfo(this)
             CompositionLocalProvider(LocalAppContainer provides container, LocalFoldInfo provides fold) {
                 // `adb shell am start -n com.rowshr.siddur/.MainActivity --es route reader/ASHKENAZ/0.0.0` opens a screen directly (screenshots, tests).
-                SiddurApp(initialRoute = intent?.getStringExtra("route"))
+                SiddurApp(initialRoute = launchRoute)
             }
         }
     }

@@ -28,6 +28,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -65,13 +67,28 @@ fun ParagraphRow(
     val canReveal = paragraph.hasHebrew && paragraph.hasEnglish && nusach.hasEnglish
     val highlight by animateColorAsState(if (selected) Brand.copy(alpha = 0.12f) else Brand.copy(alpha = 0f), label = "highlight")
     val shape = RoundedCornerShape(14.dp)
+    if (spread != null && effectiveMode == LanguageMode.BILINGUAL) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(spread.gutter),
+                verticalAlignment = Alignment.Top,
+            ) {
+                val page = Modifier.clip(shape).background(highlight).clickable(onClick = onTap)
+                    .semantics { this.selected = selected }.padding(8.dp)
+                EnglishColumn(paragraph, settings, Modifier.width(spread.left).then(page))
+                HebrewColumn(paragraph, settings, Modifier.width(spread.right).then(page))
+            }
+        }
+        return
+    }
     Box(
         Modifier
             .fillMaxWidth()
-            .then(Modifier)
             .clip(shape)
             .background(highlight)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap)
+            .semantics { this.selected = selected }
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         if (selected) {
@@ -86,15 +103,7 @@ fun ParagraphRow(
                 if (paragraph.hasEnglish) EnglishColumn(paragraph, settings, Modifier.fillMaxWidth()) else HebrewColumn(paragraph, settings, Modifier.fillMaxWidth())
                 Revealed(visible = selected && canReveal) { HebrewColumn(paragraph, settings, Modifier.fillMaxWidth()) }
             }
-            LanguageMode.BILINGUAL -> if (spread != null) {
-                // An open foldable: English on the left page, Hebrew on the right, the crease between.
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(spread.gutter), verticalAlignment = Alignment.Top) {
-                        EnglishColumn(paragraph, settings, Modifier.width(spread.left))
-                        HebrewColumn(paragraph, settings, Modifier.width(spread.right))
-                    }
-                }
-            } else when (settings.resolvedLayout(availableWidth.value)) {
+            LanguageMode.BILINGUAL -> when (settings.resolvedLayout(availableWidth.value)) {
                 BilingualLayout.SIDE_BY_SIDE, BilingualLayout.AUTOMATIC -> CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Row(horizontalArrangement = Arrangement.spacedBy(18.dp), verticalAlignment = Alignment.Top) {
                         EnglishColumn(paragraph, settings, Modifier.weight(1f))

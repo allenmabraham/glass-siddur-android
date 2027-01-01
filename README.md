@@ -20,16 +20,19 @@ What the app does on each surface, driven by Jetpack WindowManager's `FoldingFea
 
 - **Cover display (closed), and any ordinary phone**: one column, bottom tab bar, Hebrew alone by default.
 - **Open like a book (fold vertical)**: the reader becomes a two-page spread. Bilingual text runs English on the left page and Hebrew on the right with the crease as the gutter, and each prayer's title sits on its own page. In a single language the text keeps its page (Hebrew on the right, English on the left) and the facing page carries the section's contents, the language switch and the text-size slider. Today splits the same way: the day and the service on the left page, the pickers and the services grid on the right. The navigation becomes a rail.
-- **Half open on a table (fold horizontal, `HALF_OPENED`)**: the text sits on the upright half and the contents and controls on the flat half.
-- Flat open with no hinge reported yet (some devices only report the hinge after it first moves): single column at a readable measure, with the open-display language.
+- **Horizontal fold**: with a half-open crease or a separating or occluding hinge (even `FLAT`), the reader and Today split vertically. Prayer text stays above the hinge, and reader controls and Contents stay below it.
+- **Narrow window over a physical hinge**: the app uses the larger unobstructed pane if two usable panes don't fit. Library, Saved, Search, and Settings use one safe pane when spanning. Reader menus and typography controls stay on one pane.
+- **Flat open with no hinge reported yet** (some devices only report the hinge after it first moves): single column at a readable measure, with the open-display language.
 
 The fold bounds are window coordinates, so `FoldAwareBox` subtracts the content's own position (the navigation rail sits to the left) before splitting the pages.
+
+The reader tracks the first visible prayer or paragraph and the fraction scrolled within it. It keeps that place when folding, rotating, changing reading settings, or restoring an open reader after Android recreates the activity. Contents jumps use prayer IDs rather than fixed list positions while text is loading. The Today Continue card still opens the last prayer or service, not a saved paragraph.
 
 | Cover: Today | Cover: reader | Open: reader | Open as a book: Today |
 |---|---|---|---|
 | ![](docs/screenshots/cover-home.png) | ![](docs/screenshots/cover-reader.png) | ![](docs/screenshots/open-reader.png) | ![](docs/screenshots/book-home.png) |
 
-Screenshots are from the 7.6" fold-in emulator (API 37). The headless emulator never shrinks its display for the cover screen, so the cover shots use `wm size 884x2208` while folded; the book spread is the emulator's own hinge report. The tabletop layout follows the `HALF_OPENED` contract but was not seen rendering: this emulator image reports `FLAT` for a horizontal hinge at every angle.
+These screenshots predate the hinge-safety changes and are from the 7.6" fold-in emulator (API 37). The headless emulator never shrinks its display for the cover screen, so the cover shots use `wm size 884x2208` while folded; the book spread is the emulator's own hinge report. This emulator image reported `FLAT` for a horizontal crease at every angle, so it did not verify tabletop behavior.
 
 ## Building
 
@@ -58,6 +61,8 @@ adb emu rotate        # turn the hinge horizontal (tabletop)
 adb emu sensor set hinge-angle0 90
 adb logcat -s Siddur.Fold   # what WindowManager reports to the app
 ```
+
+For a device smoke test, open a long service, scroll partway into a paragraph, then fold, unfold, rotate, and change language and type size. Use Contents to jump to a later prayer and immediately fold again. Background the app, run `adb shell am kill com.rowshr.siddur`, and restore the task from Recents. Verify the same route and paragraph return. On a spanned Surface Duo or Duo 2, test both hinge orientations, including flat, and check that the toolbar, menus, typography panel, and search are reachable without crossing the physical gap.
 
 ## Layout
 

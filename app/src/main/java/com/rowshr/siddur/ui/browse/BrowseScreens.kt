@@ -145,7 +145,10 @@ fun SectionRow(node: SiddurNode, onClick: () -> Unit) {
 /** Small inline title with a back button, matching the reader. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun InlineTopBar(title: String, subtitle: String?, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
+fun InlineTopBar(
+    title: String, subtitle: String?, onBack: () -> Unit,
+    windowInsets: WindowInsets = TopAppBarDefaults.windowInsets, actions: @Composable () -> Unit = {},
+) {
     TopAppBar(
         title = {
             Column {
@@ -155,6 +158,7 @@ fun InlineTopBar(title: String, subtitle: String?, onBack: () -> Unit, actions: 
         },
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
         actions = { actions() },
+        windowInsets = windowInsets,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent),
     )
 }

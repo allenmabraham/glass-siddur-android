@@ -2,6 +2,7 @@ package com.rowshr.siddur.ui.reader
 
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,47 +10,48 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -57,6 +59,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +70,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -77,11 +82,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import com.rowshr.siddur.fold.FoldAwareBox
 import com.rowshr.siddur.fold.LocalFoldInfo
+import com.rowshr.siddur.fold.Pane
+import com.rowshr.siddur.fold.PaneViewport
 import com.rowshr.siddur.fold.ReadingArrangement
 import com.rowshr.siddur.fold.SpreadPages
 import com.rowshr.siddur.model.Nusach
 import com.rowshr.siddur.model.PrayerBlock
-import com.rowshr.siddur.model.PrayerLeafText
+import com.rowshr.siddur.model.PrayerParagraph
 import com.rowshr.siddur.model.SiddurNode
 import com.rowshr.siddur.settings.BilingualLayout
 import com.rowshr.siddur.settings.LanguageMode
@@ -99,6 +106,7 @@ import com.rowshr.siddur.ui.components.glassColor
 import com.rowshr.siddur.ui.components.pinchToZoom
 import com.rowshr.siddur.ui.theme.Brand
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -126,25 +134,35 @@ fun ReaderScreen(nav: NavHostController, nusach: Nusach, id: String) {
         return
     }
 
-    val blocks = remember(node) { mutableStateListOf<PrayerBlock>() }
+    val blocks = remember(node) {
+        mutableStateListOf<PrayerBlock>().apply { addAll(node.leaves.map { PrayerBlock(it, PrayerBlock.State.Loading) }) }
+    }
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    var selection by remember { mutableStateOf<String?>(null) }
-    var showTypography by remember { mutableStateOf(false) }
+    val position = rememberReaderPosition()
+    var selection by rememberSaveable { mutableStateOf<String?>(null) }
+    var panel by rememberSaveable { mutableStateOf<ReaderPanel?>(null) }
     val pageInset = 20.dp
     val mode = if (nusach.hasEnglish) settings.languageMode(fold.isOpen) else LanguageMode.HEBREW
     val isBookmarked = library.bookmarks.any { it.nusach == nusach && it.nodeId == node.id }
+    val snapshot = blocks.toList()
+    val showNotice = !nusach.hasEnglish && settings.languageMode(fold.isOpen) != LanguageMode.HEBREW
+    val rows = remember(snapshot, showNotice) { prayerRows(snapshot, showNotice) }
+    val rowKeys = remember(rows) { rows.map { it.key } }
 
     suspend fun load(index: Int, leaf: SiddurNode) {
-        val state = try { PrayerBlock.State.Loaded(container.texts.text(leaf.ref)) } catch (e: Exception) { PrayerBlock.State.Failed(e.message ?: "Could not load this prayer.") }
-        if (index < blocks.size) blocks[index] = blocks[index].copy(state = state)
+        val state = try {
+            PrayerBlock.State.Loaded(withContext(Dispatchers.IO) { container.texts.text(leaf.ref) })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PrayerBlock.State.Failed(e.message ?: "Could not load this prayer.")
+        }
+        blocks[index] = blocks[index].copy(state = state)
     }
 
     LaunchedEffect(node) {
         container.library.markRead(node, nusach)
-        val leaves = node.leaves
-        blocks.clear(); blocks.addAll(leaves.map { PrayerBlock(it, PrayerBlock.State.Loading) })
-        coroutineScope { leaves.mapIndexed { i, leaf -> async(Dispatchers.Default) { load(i, leaf) } }.awaitAll() }
+        coroutineScope { node.leaves.mapIndexed { i, leaf -> async { load(i, leaf) } }.awaitAll() }
     }
 
     KeepScreenAwake(settings.keepScreenAwake)
@@ -159,132 +177,216 @@ fun ReaderScreen(nav: NavHostController, nusach: Nusach, id: String) {
     Box(Modifier.fillMaxSize()) {
         Backdrop(BackdropStyle.READER)
         FoldAwareBox(pageInset) { arrangement ->
-            val windowWidth = maxWidth
-            val top = WindowInsets.safeDrawing.asPaddingValues().calculateTopPadding()
-            Column(Modifier.fillMaxSize()) {
-                Box(Modifier.padding(top = top)) {
-                    InlineTopBar(node.title, node.heTitle, onBack = { nav.popBackStack() })
+            val panes = readerPanes(arrangement, maxWidth.value, maxHeight.value, pageInset, mode)
+            val safe = WindowInsets.safeDrawing.asPaddingValues()
+            val top = safe.calculateTopPadding()
+            val bottom = safe.calculateBottomPadding()
+            val headerInset = if (panes.title.top == 0f) top else 0.dp
+            val toolbarInset = if (panes.toolbar.top + panes.toolbar.height >= maxHeight.value) bottom else 0.dp
+            val titleHeight = minOf(panes.text.height.dp, headerInset + 64.dp)
+            val content = panes.text.copy(top = panes.text.top + titleHeight.value, height = panes.text.height - titleHeight.value)
+            val width = (minOf(content.width.dp, if (panes.spread == null) 760.dp else maxWidth) - pageInset * 2).coerceAtLeast(0.dp)
+            val density = LocalDensity.current
+            position.Track(rowKeys, ReaderTypesetting(content.width, panes.spread, mode, settings, density.density, density.fontScale))
+
+            PaneViewport(content) {
+                val sidePadding = if (panes.spread == null) {
+                    pageInset + (content.width.dp - 760.dp).coerceAtLeast(0.dp) / 2
+                } else pageInset
+                PrayerList(
+                    Modifier.fillMaxSize().then(pinch), rows, snapshot, nusach, settings, mode, width, panes.spread,
+                    position.list, sidePadding,
+                    if (panes.toolbar == panes.facing) 16.dp else toolbarInset + 118.dp,
+                    selection, onSelect = { selection = if (selection == it) null else it },
+                    onRetry = { i, leaf -> scope.launch { load(i, leaf) } },
+                )
+            }
+            panes.facing?.let { facing ->
+                PaneViewport(facing) {
+                    FacingPage(Modifier.fillMaxSize(), node, nusach, snapshot, settings, mode, pageInset,
+                        top = if (facing.top == 0f) top else 0.dp,
+                        bottom = if (facing == panes.toolbar) toolbarInset + 118.dp else 0.dp,
+                        onJump = position::jump)
                 }
-                val page: @Composable (Modifier, Dp, SpreadPages?, Dp?) -> Unit = { modifier, width, spread, cap ->
-                    PrayerList(modifier.then(pinch), blocks, nusach, settings, mode, width, spread, cap, listState, pageInset, selection, onSelect = { selection = if (selection == it) null else it }, onRetry = { i, leaf -> scope.launch { load(i, leaf) } })
+            }
+            PaneViewport(panes.title) {
+                Column(Modifier.padding(top = headerInset)) {
+                    InlineTopBar(node.title, node.heTitle, onBack = { nav.popBackStack() }, windowInsets = WindowInsets(0, 0, 0, 0))
+                    LoadingPill(snapshot, Modifier.align(Alignment.CenterHorizontally))
                 }
-                val facing: @Composable (Modifier) -> Unit = { modifier ->
-                    FacingPage(modifier, node, nusach, blocks, settings, mode, pageInset, onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId)) } })
-                }
-                when (arrangement) {
-                    is ReadingArrangement.Page -> page(Modifier.weight(1f).fillMaxWidth(), minOf(windowWidth, 800.dp) - pageInset * 2, null, 760.dp)
-                    is ReadingArrangement.Spread -> {
-                        val pages = arrangement.pages
-                        if (mode == LanguageMode.BILINGUAL) {
-                            page(Modifier.weight(1f).fillMaxWidth(), windowWidth - pageInset * 2, pages, null)
-                        } else {
-                            // Hebrew reads on the right-hand page, English on the left; the other page holds the contents.
-                            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(pages.gutter - pageInset * 2)) {
-                                if (mode == LanguageMode.HEBREW) {
-                                    facing(Modifier.width(pages.left + pageInset * 2).fillMaxHeight())
-                                    page(Modifier.width(pages.right + pageInset * 2).fillMaxHeight(), pages.right, null, null)
-                                } else {
-                                    page(Modifier.width(pages.left + pageInset * 2).fillMaxHeight(), pages.left, null, null)
-                                    facing(Modifier.width(pages.right + pageInset * 2).fillMaxHeight())
+            }
+            PaneViewport(panes.toolbar) {
+                Box(Modifier.fillMaxSize().padding(top = if (panes.toolbar.top == 0f) top else 0.dp, bottom = toolbarInset)) {
+                    ReaderToolbar(
+                        modifier = Modifier.align(Alignment.BottomCenter),
+                        nusach = nusach, mode = mode, hasContents = snapshot.size > 1, isBookmarked = isBookmarked,
+                        onOpen = { panel = it }, onBookmark = { container.library.toggleBookmark(node, nusach) },
+                    )
+                    panel?.let { active ->
+                        BackHandler { panel = null }
+                        ReaderOverlay(active, onClose = { panel = null }) {
+                            when (active) {
+                                ReaderPanel.TYPOGRAPHY -> TypographyContent({ panel = null }, width, panes.spread != null, nusach)
+                                ReaderPanel.LANGUAGE -> LanguageOptions(nusach, settings, mode, panes.spread != null, onSelect = {
+                                    container.settings.setLanguageMode(it, fold.isOpen); panel = null
+                                }, onLayout = { layout ->
+                                    container.settings.update { it.copy(bilingualLayout = layout) }; panel = null
+                                })
+                                ReaderPanel.CONTENTS -> snapshot.forEach { block ->
+                                    DropdownMenuItem(text = { Text(block.node.title) }, onClick = {
+                                        position.jump(block.id); panel = null
+                                    })
                                 }
                             }
                         }
                     }
-                    is ReadingArrangement.Tabletop -> {
-                        page(Modifier.fillMaxWidth().height(arrangement.top - top - 64.dp), minOf(windowWidth, 800.dp) - pageInset * 2, null, 760.dp)
-                        Spacer(Modifier.height(arrangement.gap))
-                        facing(Modifier.weight(1f).fillMaxWidth())
-                    }
                 }
             }
-            ReaderToolbar(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                nusach = nusach, settings = settings, mode = mode, blocks = blocks, isBookmarked = isBookmarked,
-                onLanguage = { container.settings.setLanguageMode(it, fold.isOpen) },
-                onLayout = { l -> container.settings.update { it.copy(bilingualLayout = l) } },
-                onJump = { blockId -> scope.launch { listState.animateScrollToItem(headingIndex(blocks, blockId)) } },
-                onBookmark = { container.library.toggleBookmark(node, nusach) },
-                onTypography = { showTypography = true },
-            )
-            LoadingPill(blocks, Modifier.align(Alignment.TopCenter).padding(top = top + 64.dp))
         }
     }
-    if (showTypography) TypographySheet(onDismiss = { showTypography = false })
 }
 
-/** Index in the flattened list of a block's heading, for "jump to". */
-private fun headingIndex(blocks: List<PrayerBlock>, blockId: String): Int {
-    var index = 0
-    for (block in blocks) {
-        if (block.id == blockId) return index
-        index += 1 + ((block.state as? PrayerBlock.State.Loaded)?.text?.paragraphs?.size ?: 1)
+private data class ReaderTypesetting(
+    val width: Float,
+    val spread: SpreadPages?,
+    val mode: LanguageMode,
+    val settings: ReadingSettings,
+    val density: Float,
+    val systemFontScale: Float,
+)
+
+internal data class ReaderPanes(
+    val text: Pane,
+    val title: Pane,
+    val toolbar: Pane,
+    val facing: Pane? = null,
+    val spread: SpreadPages? = null,
+)
+
+internal fun readerPanes(arrangement: ReadingArrangement, width: Float, height: Float, inset: Dp, mode: LanguageMode): ReaderPanes {
+    val full = Pane(0f, 0f, width, height)
+    return when (arrangement) {
+        ReadingArrangement.Page -> ReaderPanes(full, full, full)
+        is ReadingArrangement.Single -> ReaderPanes(arrangement.pane, arrangement.pane, arrangement.pane)
+        is ReadingArrangement.Spread -> {
+            val left = Pane(0f, 0f, (arrangement.pages.left + inset * 2).value, height)
+            val rightWidth = (arrangement.pages.right + inset * 2).value
+            val right = Pane(width - rightWidth, 0f, rightWidth, height)
+            when (mode) {
+                LanguageMode.BILINGUAL -> ReaderPanes(full, right, right, spread = arrangement.pages)
+                LanguageMode.HEBREW -> ReaderPanes(right, right, right, facing = left)
+                LanguageMode.ENGLISH -> ReaderPanes(left, left, left, facing = right)
+            }
+        }
+        is ReadingArrangement.Tabletop -> {
+            val top = full.copy(height = arrangement.top.value)
+            val lower = (arrangement.top + arrangement.gap).value
+            val bottom = full.copy(top = lower, height = height - lower)
+            ReaderPanes(top, top, bottom, facing = bottom)
+        }
     }
-    return 0
+}
+
+private enum class ReaderPanel { LANGUAGE, CONTENTS, TYPOGRAPHY }
+
+private sealed interface PrayerRow {
+    val key: String
+    data object Notice : PrayerRow { override val key = "notice" }
+    data object Sources : PrayerRow { override val key = "sources" }
+    data class Heading(val node: SiddurNode, val first: Boolean) : PrayerRow { override val key = headingKey(node.id) }
+    data class Loading(val id: String) : PrayerRow { override val key = loadingKey(id) }
+    data class Failed(val node: SiddurNode, val index: Int, val message: String) : PrayerRow { override val key = "f:${node.id}" }
+    data class Empty(val id: String) : PrayerRow { override val key = "e:$id" }
+    data class Paragraph(val id: String, val value: PrayerParagraph) : PrayerRow { override val key = paragraphKey(id, value.index) }
+}
+
+private fun prayerRows(blocks: List<PrayerBlock>, showNotice: Boolean): List<PrayerRow> = buildList {
+    if (showNotice) add(PrayerRow.Notice)
+    blocks.forEachIndexed { index, block ->
+        add(PrayerRow.Heading(block.node, first = index == 0))
+        when (val state = block.state) {
+            PrayerBlock.State.Loading -> add(PrayerRow.Loading(block.id))
+            is PrayerBlock.State.Failed -> add(PrayerRow.Failed(block.node, index, state.message))
+            is PrayerBlock.State.Loaded -> if (state.text.paragraphs.isEmpty()) {
+                add(PrayerRow.Empty(block.id))
+            } else {
+                state.text.paragraphs.forEach { add(PrayerRow.Paragraph(block.id, it)) }
+            }
+        }
+    }
+    add(PrayerRow.Sources)
 }
 
 @Composable
 private fun PrayerList(
     modifier: Modifier,
+    rows: List<PrayerRow>,
     blocks: List<PrayerBlock>,
     nusach: Nusach,
     settings: ReadingSettings,
     mode: LanguageMode,
     width: Dp,
     spread: SpreadPages?,
-    maxWidth: Dp?,
     listState: LazyListState,
     inset: Dp,
+    bottom: Dp,
     selection: String?,
     onSelect: (String) -> Unit,
     onRetry: (Int, SiddurNode) -> Unit,
 ) {
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Box(modifier, contentAlignment = Alignment.TopCenter) {
         LazyColumn(
             state = listState,
-            modifier = Modifier.fillMaxHeight().fillMaxWidth().then(if (maxWidth != null) Modifier.widthIn(max = maxWidth) else Modifier),
-            contentPadding = PaddingValues(start = inset, end = inset, top = 8.dp, bottom = bottom + 110.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = inset, end = inset, top = 8.dp, bottom = bottom),
         ) {
-            if (!nusach.hasEnglish && settings.languageMode != LanguageMode.HEBREW) {
-                item { NoEnglishNotice() }
-            }
-            blocks.forEachIndexed { blockIndex, block ->
-                item(key = "h:${block.id}") {
-                    PrayerHeading(block.node, settings, spread, bilingual = mode == LanguageMode.BILINGUAL && nusach.hasEnglish, modifier = Modifier.padding(top = if (blockIndex == 0) 12.dp else 40.dp, bottom = 10.dp))
-                }
-                when (val state = block.state) {
-                    PrayerBlock.State.Loading -> item(key = "l:${block.id}") { Placeholder(settings) }
-                    is PrayerBlock.State.Failed -> item(key = "f:${block.id}") { Failure(state.message) { onRetry(blockIndex, block.node) } }
-                    is PrayerBlock.State.Loaded -> {
-                        if (state.text.paragraphs.isEmpty()) {
-                            item(key = "e:${block.id}") { Text("No text available for this prayer.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        } else {
-                            state.text.paragraphs.forEach { paragraph ->
-                                val rowId = "${block.id}#${paragraph.index}"
-                                item(key = "p:$rowId") {
-                                    Box(Modifier.padding(bottom = (settings.hebrewPointSize * 0.9f).dp)) {
-                                        ParagraphRow(paragraph, nusach, settings, mode, width, spread, selected = selection == rowId, onTap = { onSelect(rowId) })
-                                    }
-                                }
-                            }
+            items(rows, key = { it.key }) { row ->
+                when (row) {
+                    is PrayerRow.Heading -> PrayerHeading(row.node, settings, spread,
+                        bilingual = mode == LanguageMode.BILINGUAL && nusach.hasEnglish,
+                        modifier = Modifier.padding(top = if (row.first) 12.dp else 40.dp, bottom = 10.dp))
+                    is PrayerRow.Paragraph -> Box(Modifier.padding(bottom = (settings.hebrewPointSize * 0.9f).dp)) {
+                        ParagraphRow(row.value, nusach, settings, mode, width, spread,
+                            selected = selection == row.key, onTap = { onSelect(row.key) })
+                    }
+                    else -> OnePageRow(spread) {
+                        when (row) {
+                            PrayerRow.Notice -> NoEnglishNotice()
+                            PrayerRow.Sources -> Attribution(blocks, nusach)
+                            is PrayerRow.Loading -> Placeholder(settings)
+                            is PrayerRow.Failed -> Failure(row.message) { onRetry(row.index, row.node) }
+                            is PrayerRow.Empty -> Text("No text available for this prayer.", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
-            item { Attribution(blocks, nusach) }
         }
     }
 }
 
+@Composable
+private fun OnePageRow(spread: SpreadPages?, content: @Composable () -> Unit) {
+    val direction = LocalLayoutDirection.current
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            Box(if (spread == null) Modifier.fillMaxWidth() else Modifier.width(spread.right)) {
+                CompositionLocalProvider(LocalLayoutDirection provides direction) { content() }
+            }
+        }
+    }
+}
 
 /** A prayer heading in the style of a printed siddur: the Hebrew title centred between hairlines with the English title in spaced small capitals beneath. */
 @Composable
 private fun PrayerHeading(node: SiddurNode, settings: ReadingSettings, spread: SpreadPages?, bilingual: Boolean, modifier: Modifier = Modifier) {
     if (spread != null && bilingual) {
         // On an open foldable the title sits on each page rather than across the crease.
-        Row(modifier, horizontalArrangement = Arrangement.spacedBy(spread.gutter), verticalAlignment = Alignment.Top) {
-            Box(Modifier.width(spread.left).padding(top = 10.dp)) { EnglishHeading(node, settings) }
-            Box(Modifier.width(spread.right)) { HebrewHeading(node, settings) }
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Row(modifier, horizontalArrangement = Arrangement.spacedBy(spread.gutter), verticalAlignment = Alignment.Top) {
+                Box(Modifier.width(spread.left).padding(top = 10.dp)) { EnglishHeading(node, settings) }
+                Box(Modifier.width(spread.right)) { HebrewHeading(node, settings) }
+            }
         }
     } else {
         Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -369,10 +471,17 @@ private fun LoadingPill(blocks: List<PrayerBlock>, modifier: Modifier) {
 
 /** The page opposite the text on an open foldable, or the flat half on a table: the contents of this section, and the reading controls within thumb's reach. */
 @Composable
-private fun FacingPage(modifier: Modifier, node: SiddurNode, nusach: Nusach, blocks: List<PrayerBlock>, settings: ReadingSettings, mode: LanguageMode, inset: Dp, onJump: (String) -> Unit) {
+private fun FacingPage(
+    modifier: Modifier, node: SiddurNode, nusach: Nusach, blocks: List<PrayerBlock>,
+    settings: ReadingSettings, mode: LanguageMode, inset: Dp, top: Dp, bottom: Dp, onJump: (String) -> Unit,
+) {
     val container = LocalAppContainer.current
     val fold = LocalFoldInfo.current
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = inset, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    Column(
+        modifier.verticalScroll(rememberScrollState()).padding(horizontal = inset)
+            .padding(top = top + 12.dp, bottom = bottom + 12.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
         Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(node.title, style = MaterialTheme.typography.titleLarge)
             Text(node.heTitle, fontFamily = settings.hebrewFont.family, fontSize = 20.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -405,44 +514,72 @@ private fun FacingPage(modifier: Modifier, node: SiddurNode, nusach: Nusach, blo
 /** Floating glass bar: language, jump to, bookmark, text size. */
 @Composable
 private fun ReaderToolbar(
-    modifier: Modifier, nusach: Nusach, settings: ReadingSettings, mode: LanguageMode, blocks: List<PrayerBlock>, isBookmarked: Boolean,
-    onLanguage: (LanguageMode) -> Unit, onLayout: (BilingualLayout) -> Unit, onJump: (String) -> Unit, onBookmark: () -> Unit, onTypography: () -> Unit,
+    modifier: Modifier, nusach: Nusach, mode: LanguageMode, hasContents: Boolean, isBookmarked: Boolean,
+    onOpen: (ReaderPanel) -> Unit, onBookmark: () -> Unit,
 ) {
-    val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    var languageMenu by remember { mutableStateOf(false) }
-    var jumpMenu by remember { mutableStateOf(false) }
-    Row(
-        modifier.padding(bottom = bottom + 16.dp).padding(horizontal = 16.dp).shadow(14.dp, CircleShape, spotColor = Color.Black.copy(alpha = 0.18f)).clip(CircleShape).background(glassColor(1.7f)).border(glassBorder(), CircleShape).padding(horizontal = 6.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box {
-            Row(Modifier.clip(CircleShape).clickable(enabled = nusach.hasEnglish) { languageMenu = true }.padding(horizontal = 12.dp, vertical = 10.dp).alpha(if (nusach.hasEnglish) 1f else 0.5f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Language, contentDescription = "Language", tint = Brand)
-                Text(mode.label, style = MaterialTheme.typography.labelLarge)
-            }
-            DropdownMenu(expanded = languageMenu, onDismissRequest = { languageMenu = false }) {
-                LanguageMode.entries.forEach { m ->
-                    DropdownMenuItem(text = { Text(m.accessibilityLabel) }, onClick = { onLanguage(m); languageMenu = false }, trailingIcon = { if (m == mode) Icon(Icons.Filled.Check, contentDescription = null) })
+    BoxWithConstraints(modifier.padding(bottom = 16.dp, start = 6.dp, end = 6.dp)) {
+        val compact = maxWidth < 250.dp
+        val shape = if (compact) RoundedCornerShape(24.dp) else CircleShape
+        FlowRow(
+            Modifier.shadow(14.dp, shape, spotColor = Color.Black.copy(alpha = 0.18f)).clip(shape)
+                .background(glassColor(1.7f)).border(glassBorder(), shape).padding(horizontal = 2.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.Center,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (compact) {
+                IconButton(enabled = nusach.hasEnglish, onClick = { onOpen(ReaderPanel.LANGUAGE) }) {
+                    Icon(Icons.Filled.Language, contentDescription = "Language", tint = Brand)
                 }
-                if (mode == LanguageMode.BILINGUAL) {
-                    HorizontalDivider()
-                    BilingualLayout.entries.forEach { l ->
-                        DropdownMenuItem(text = { Text(l.label) }, onClick = { onLayout(l); languageMenu = false }, trailingIcon = { if (settings.bilingualLayout == l) Icon(Icons.Filled.Check, contentDescription = null) })
-                    }
+            } else {
+                Row(
+                    Modifier.clip(CircleShape).clickable(enabled = nusach.hasEnglish) { onOpen(ReaderPanel.LANGUAGE) }
+                        .padding(horizontal = 10.dp, vertical = 12.dp).alpha(if (nusach.hasEnglish) 1f else 0.5f),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(Icons.Filled.Language, contentDescription = "Language", tint = Brand)
+                    Text(mode.label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+            if (hasContents) ToolbarIcon(Icons.AutoMirrored.Outlined.FormatListBulleted, "Jump to") { onOpen(ReaderPanel.CONTENTS) }
+            ToolbarIcon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.Bookmark, "Bookmark", onBookmark)
+            ToolbarIcon(Icons.Filled.FormatSize, "Text size and fonts") { onOpen(ReaderPanel.TYPOGRAPHY) }
+        }
+    }
+}
+
+@Composable
+private fun ReaderOverlay(panel: ReaderPanel, onClose: () -> Unit, content: @Composable () -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        Surface(Modifier.fillMaxWidth().heightIn(max = maxHeight), shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+            color = MaterialTheme.colorScheme.surface, shadowElevation = 12.dp) {
+            if (panel == ReaderPanel.TYPOGRAPHY) {
+                content()
+            } else {
+                Column {
+                    TextButton(onClick = onClose, modifier = Modifier.align(Alignment.End)) { Text("Done") }
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { content() }
                 }
             }
         }
-        Spacer(Modifier.width(4.dp))
-        if (blocks.size > 1) {
-            Box {
-                ToolbarIcon(Icons.Outlined.FormatListBulleted, "Jump to") { jumpMenu = true }
-                DropdownMenu(expanded = jumpMenu, onDismissRequest = { jumpMenu = false }) {
-                    blocks.forEach { block -> DropdownMenuItem(text = { Text(block.node.title) }, onClick = { onJump(block.id); jumpMenu = false }) }
-                }
-            }
+    }
+}
+
+@Composable
+private fun LanguageOptions(
+    nusach: Nusach, settings: ReadingSettings, mode: LanguageMode, spread: Boolean,
+    onSelect: (LanguageMode) -> Unit, onLayout: (BilingualLayout) -> Unit,
+) {
+    if (!nusach.hasEnglish) return
+    LanguageMode.entries.forEach { candidate ->
+        DropdownMenuItem(text = { Text(candidate.accessibilityLabel) }, onClick = { onSelect(candidate) },
+            trailingIcon = { if (candidate == mode) Icon(Icons.Filled.Check, contentDescription = null) })
+    }
+    if (mode == LanguageMode.BILINGUAL && !spread) {
+        HorizontalDivider()
+        BilingualLayout.entries.forEach { candidate ->
+            DropdownMenuItem(text = { Text(candidate.label) }, onClick = { onLayout(candidate) },
+                trailingIcon = { if (settings.bilingualLayout == candidate) Icon(Icons.Filled.Check, contentDescription = null) })
         }
-        ToolbarIcon(if (isBookmarked) Icons.Filled.Bookmark else Icons.Outlined.Bookmark, "Bookmark", onBookmark)
-        ToolbarIcon(Icons.Filled.FormatSize, "Text size and fonts", onTypography)
     }
 }
 
